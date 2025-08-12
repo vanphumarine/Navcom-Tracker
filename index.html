@@ -1,0 +1,1365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kanban Task Tracker (Local)</title>
+    <!-- Tailwind CSS CDN để sử dụng các lớp tiện ích -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts - Inter cho giao diện hiện đại -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Chart.js CDN để vẽ biểu đồ -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* CSS cơ bản cho font chữ và màu nền */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6; /* Nền màu xám nhạt */
+        }
+        /* Chiều cao tối thiểu cho cột Kanban để đảm bảo sự nhất quán về mặt hình ảnh */
+        .kanban-column {
+            min-height: 400px;
+        }
+        /* Kiểu dáng thẻ tác vụ và hiệu ứng di chuột cho admin */
+        .task-card {
+            transition: all 0.2s ease-in-out; /* Chuyển đổi mượt mà khi kéo/di chuột */
+        }
+        .task-card.is-admin {
+            cursor: grab; /* Chỉ ra có thể kéo được cho admin */
+        }
+        .task-card.is-admin:hover {
+            transform: translateY(-2px); /* Nâng nhẹ khi di chuột */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); /* Bóng mềm khi di chuột */
+        }
+        /* Kiểu dáng cho thẻ tác vụ đang được kéo */
+        .task-card.dragging {
+            opacity: 0.5; /* Làm mờ */
+            transform: rotate(3deg); /* Xoay nhẹ */
+        }
+        /* Container cho hiệu ứng pháo hoa ăn mừng */
+        #confetti-container {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; /* Cho phép tương tác với các phần tử bên dưới */
+            overflow: hidden; /* Ẩn pháo hoa tràn ra ngoài */
+            z-index: 9999; /* Đảm bảo nó nằm trên cùng */
+        }
+        /* Kiểu dáng và animation cho từng mảnh pháo hoa */
+        .confetti {
+            position: absolute;
+            width: 10px; height: 10px;
+            background-color: #f00; /* Màu đỏ mặc định, sẽ được ghi đè */
+            opacity: 0; /* Bắt đầu vô hình */
+            animation: fall 4s linear forwards; /* Animation rơi */
+        }
+        /* Keyframe animation cho pháo hoa rơi */
+        @keyframes fall {
+            0% { transform: translateY(0) rotate(0deg); opacity: 1; } /* Bắt đầu từ trên cùng, hiển thị */
+            100% { transform: translateY(100vh) rotate(720deg); opacity: 0; } /* Rơi xuống dưới cùng, mờ dần */
+        }
+        /* Nền modal cho hiệu ứng phủ */
+        .modal-backdrop {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.5); /* Lớp phủ đen bán trong suốt */
+            display: flex; justify-content: center; align-items: center; /* Căn giữa nội dung */
+            z-index: 10000; /* Đảm bảo nó nằm trên tất cả các phần tử khác */
+        }
+        /* Kiểu dáng hộp nội dung modal */
+        .modal-content {
+            background-color: white; padding: 2rem; border-radius: 0.5rem;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25); /* Bóng lớn */
+            text-align: center;
+        }
+        /* Kiểu dáng nút modal */
+        .modal-button {
+            margin-top: 1.5rem; padding: 0.5rem 1.5rem; border-radius: 0.375rem;
+            background-color: #4f46e5; color: white; font-weight: 500; cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .modal-button:hover {
+            background-color: #4338ca; /* Tối hơn khi di chuột */
+        }
+    </style>
+</head>
+<body class="antialiased text-gray-800">
+
+    <!-- Login Screen - Hidden as we are not using Firebase Auth -->
+    <div id="login-screen" class="min-h-screen flex items-center justify-center bg-gray-100 hidden">
+        <div class="bg-white p-8 rounded-lg shadow-lg max-w-md w-full text-center">
+            <h2 class="text-3xl font-bold mb-6 text-gray-900">Welcome to Kanban Task Tracker</h2>
+            <p class="text-gray-600 mb-6">Choose how you want to access the application.</p>
+            
+            <div class="mb-6">
+                <h3 class="text-xl font-semibold mb-4 text-gray-800">Admin Login</h3>
+                <input type="email" id="admin-email" placeholder="Admin Email" class="w-full p-3 mb-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <input type="password" id="admin-password" placeholder="Admin Password" class="w-full p-3 mb-4 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <button id="admin-login-btn" class="w-full bg-indigo-600 text-white font-semibold py-3 px-6 rounded-md hover:bg-indigo-700 transition-colors duration-300">Login as Admin</button>
+            </div>
+
+            <div class="border-t border-gray-200 pt-6">
+                <h3 class="text-xl font-semibold mb-4 text-gray-800">Viewer Access</h3>
+                <button id="guest-login-btn" class="w-full bg-green-600 text-white font-semibold py-3 px-6 rounded-md hover:bg-green-700 transition-colors duration-300">Continue as Guest</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Kanban App (initially shown) -->
+    <div id="app" class="p-4 md:p-8 min-h-screen">
+        <header class="text-center mb-8 flex flex-col items-center">
+            <h1 class="text-4xl md:text-5xl font-bold text-gray-900">Kanban Task Tracker (Local)</h1>
+            <p class="text-lg text-gray-600 mt-2">Organize your work locally.</p>
+            <!-- Hiển thị thông tin người dùng cục bộ -->
+            <div id="auth-info" class="mt-4 text-sm text-gray-500 flex flex-col items-center gap-2">
+                <p>User ID: <span class="font-mono bg-gray-200 px-2 py-1 rounded" id="display-user-id"></span></p>
+                <p>Your Role: <span class="font-bold text-green-600">Admin (Local)</span></p>
+                <!-- Nút đăng xuất không còn cần thiết với local storage -->
+                <!-- <button id="logout-btn" class="bg-red-500 text-white text-sm px-4 py-2 rounded-md hover:bg-red-600 transition-colors duration-300 hidden">Logout</button> -->
+            </div>
+        </header>
+
+        <!-- Project Selection and Creation -->
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4 mb-8">
+            <select id="project-select" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition max-w-xs w-full">
+                <option value="">Select a Project</option>
+            </select>
+            <button id="create-project-btn" class="bg-indigo-600 text-white font-semibold py-3 px-6 rounded-md hover:bg-indigo-700 transition-colors duration-300">Create New Project</button>
+        </div>
+
+        <!-- Current Project Details Display -->
+        <div id="current-project-details" class="max-w-3xl mx-auto mb-8 bg-blue-100 p-6 rounded-lg shadow-md hidden text-left border-l-4 border-blue-500">
+            <h2 class="text-2xl font-bold text-blue-800 mb-2" id="display-project-name"></h2>
+            <p class="text-gray-700 mb-4" id="display-project-description"></p>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-gray-600">
+                <p><strong class="text-blue-700">Start Date:</strong> <span id="display-project-start-date"></span></p>
+                <p><strong class="text-blue-700">End Date:</strong> <span id="display-project-end-date"></span></p>
+                <p><strong class="text-blue-700">Status:</strong> <span id="display-project-status" class="font-semibold"></span></p>
+                <p><strong class="text-blue-700">Members:</strong> <span id="display-project-members" class="font-semibold"></span></p>
+            </div>
+            <!-- Các nút hành động cho dự án, chỉ hiển thị cho Admin -->
+            <div class="text-right mt-4 flex justify-end gap-2">
+                <button id="edit-project-btn" class="bg-blue-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-blue-600 transition-colors duration-300">Edit Project</button>
+                <button id="manage-members-btn" class="bg-purple-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-purple-600 transition-colors duration-300">Manage Members</button>
+                <button id="delete-project-btn" class="bg-red-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-red-600 transition-colors duration-300">Delete Project</button>
+            </div>
+        </div>
+
+        <!-- Burndown Chart Section -->
+        <div id="burndown-chart-section" class="max-w-4xl mx-auto mb-8 bg-white p-6 rounded-lg shadow-md hidden">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-800">Project Burndown Chart</h2>
+            <div class="relative h-96">
+                <canvas id="burndownChart"></canvas>
+            </div>
+        </div>
+
+        <!-- Form để thêm tác vụ mới, luôn hiển thị cho người dùng local admin -->
+        <div id="add-task-container" class="max-w-xl mx-auto mb-8 bg-white p-6 rounded-lg shadow-md">
+            <h2 class="text-2xl font-semibold mb-4">Add a New Task</h2>
+            <form id="add-task-form" class="flex flex-col sm:flex-row gap-4">
+                <input type="text" id="task-input" placeholder="Enter a new task..." class="flex-grow p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" required>
+                <button type="submit" class="bg-indigo-600 text-white font-semibold py-3 px-6 rounded-md hover:bg-indigo-700 transition-colors duration-300">Add Task</button>
+            </form>
+        </div>
+
+        <!-- Bố cục chính của bảng Kanban -->
+        <main class="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 max-w-7xl mx-auto">
+            <!-- Cột To Do -->
+            <div id="todo" data-status="todo" class="kanban-column bg-white/50 backdrop-blur-sm rounded-xl shadow-lg p-4">
+                <h3 class="text-xl font-bold text-gray-700 mb-4 border-b-4 border-red-400 pb-2">To Do</h3>
+                <div id="todo-tasks" class="task-list space-y-4 min-h-[200px]"></div>
+            </div>
+            <!-- Cột In Progress -->
+            <div id="inprogress" data-status="inprogress" class="kanban-column bg-white/50 backdrop-blur-sm rounded-xl shadow-lg p-4">
+                <h3 class="text-xl font-bold text-gray-700 mb-4 border-b-4 border-yellow-400 pb-2">In Progress</h3>
+                <div id="inprogress-tasks" class="task-list space-y-4 min-h-[200px]"></div>
+            </div>
+            <!-- Cột Done -->
+            <div id="done" data-status="done" class="kanban-column bg-white/50 backdrop-blur-sm rounded-xl shadow-lg p-4">
+                <h3 class="text-xl font-bold text-gray-700 mb-4 border-b-4 border-green-400 pb-2">Done</h3>
+                <div id="done-tasks" class="task-list space-y-4 min-h-[200px]"></div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Container pháo hoa cho animation khi tác vụ hoàn thành -->
+    <div id="confetti-container"></div>
+    <!-- Modal tùy chỉnh cho thông báo/cảnh báo -->
+    <div id="custom-modal" class="modal-backdrop hidden">
+        <div class="modal-content">
+            <p id="modal-message"></p>
+            <button id="modal-close-btn" class="modal-button">OK</button>
+        </div>
+    </div>
+    <!-- Modal để nhập tên dự án mới và các thông tin chi tiết -->
+    <div id="create-project-modal" class="modal-backdrop hidden">
+        <div class="modal-content text-left w-full max-w-md">
+            <h3 class="text-xl font-semibold mb-4 text-gray-800" id="project-modal-title">Create New Project</h3>
+            <label for="new-project-name-input" class="block text-sm font-medium text-gray-700 mb-1">Project Name</label>
+            <input type="text" id="new-project-name-input" placeholder="Enter project name" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full mb-4">
+            
+            <label for="project-description-input" class="block text-sm font-medium text-gray-700 mb-1">Description</label>
+            <textarea id="project-description-input" placeholder="A brief description of the project" rows="3" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full mb-4"></textarea>
+
+            <label for="project-start-date-input" class="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
+            <input type="date" id="project-start-date-input" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full mb-4">
+
+            <label for="project-end-date-input" class="block text-sm font-medium text-gray-700 mb-1">End Date</label>
+            <input type="date" id="project-end-date-input" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full mb-4">
+
+            <label for="project-status-select" class="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            <select id="project-status-select" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full mb-6">
+                <option value="Active">Active</option>
+                <option value="On Hold">On Hold</option>
+                <option value="Completed">Completed</option>
+                <option value="Archived">Archived</option>
+            </select>
+            <!-- Thêm input ẩn để lưu ID dự án khi chỉnh sửa -->
+            <input type="hidden" id="editing-project-id">
+
+            <div class="flex justify-end gap-2">
+                <button id="confirm-create-project-btn" class="modal-button bg-indigo-600 hover:bg-indigo-700">Create Project</button>
+                <button id="cancel-create-project-btn" class="modal-button bg-gray-500 hover:bg-gray-600">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal để thêm/chỉnh sửa ghi chú cho subtask -->
+    <div id="subtask-note-modal" class="modal-backdrop hidden">
+        <div class="modal-content text-left w-full max-w-md">
+            <h3 class="text-xl font-semibold mb-4 text-gray-800">Edit Subtask Note</h3>
+            <textarea id="subtask-note-textarea" placeholder="Enter note for this subtask..." rows="5" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full mb-4"></textarea>
+            <input type="hidden" id="editing-task-id">
+            <input type="hidden" id="editing-subtask-index">
+            <div class="flex justify-end gap-2">
+                <button id="save-subtask-note-btn" class="modal-button bg-indigo-600 hover:bg-indigo-700">Save Note</button>
+                <button id="cancel-subtask-note-btn" class="modal-button bg-gray-500 hover:bg-gray-600">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal để quản lý thành viên dự án (nay là người dùng local) -->
+    <div id="manage-members-modal" class="modal-backdrop hidden">
+        <div class="modal-content text-left w-full max-w-md">
+            <h3 class="text-xl font-semibold mb-4 text-gray-800">Manage Project Members (Local)</h3>
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-1">Current Members:</label>
+                <div id="current-members-list" class="bg-gray-100 p-3 rounded-md min-h-[50px] max-h-48 overflow-y-auto border border-gray-200">
+                    <!-- Members will be loaded here -->
+                </div>
+            </div>
+            <div class="flex gap-2 mb-6">
+                <input type="text" id="new-member-id-input" placeholder="Enter User ID to add" class="flex-grow p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 transition">
+                <button id="add-member-btn" class="bg-purple-600 text-white font-semibold py-3 px-6 rounded-md hover:bg-purple-700 transition-colors duration-300">Add</button>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button id="close-members-modal-btn" class="modal-button bg-gray-500 hover:bg-gray-600">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal để xem chi tiết tác vụ và thêm bình luận -->
+    <div id="task-details-modal" class="modal-backdrop hidden">
+        <div class="modal-content text-left w-full max-w-md">
+            <h3 class="text-xl font-semibold mb-4 text-gray-800">Task Details</h3>
+            
+            <label for="task-details-text-display" class="block text-sm font-medium text-gray-700 mb-1">Task:</label>
+            <p id="task-details-text-display" class="p-3 border border-gray-300 rounded-md bg-gray-50 mb-4 break-words"></p>
+
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-1">Comments:</label>
+                <div id="comments-list" class="bg-gray-100 p-3 rounded-md min-h-[50px] max-h-48 overflow-y-auto border border-gray-200 mb-2">
+                    <!-- Comments will be loaded here -->
+                </div>
+                <div class="flex flex-col gap-2">
+                    <textarea id="new-comment-input" placeholder="Add a comment..." rows="3" class="p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 transition w-full"></textarea>
+                    <button id="add-comment-btn" class="bg-indigo-600 text-white font-semibold py-2 px-4 rounded-md hover:bg-indigo-700 transition-colors duration-300">Add Comment</button>
+                </div>
+            </div>
+            <input type="hidden" id="task-id-for-comments">
+
+            <div class="flex justify-end gap-2">
+                <button id="close-task-details-modal-btn" class="modal-button bg-gray-500 hover:bg-gray-600">Close</button>
+            </div>
+        </div>
+    </div>
+
+
+    <script>
+        // Không còn sử dụng các import Firebase
+        // import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        // import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc, deleteDoc, getDoc, setDoc, arrayUnion, arrayRemove, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        // import { getAuth, signInAnonymously, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+        // Global variables for local storage management
+        // Tạo một ID người dùng cục bộ duy nhất cho mỗi trình duyệt, nếu chưa có
+        const LOCAL_USER_ID_KEY = 'kanban_local_user_id';
+        let userId = localStorage.getItem(LOCAL_USER_ID_KEY);
+        if (!userId) {
+            userId = crypto.randomUUID(); // Tạo UUID ngẫu nhiên
+            localStorage.setItem(LOCAL_USER_ID_KEY, userId);
+        }
+        // Với ứng dụng local, chúng ta coi tất cả người dùng là admin để có đầy đủ chức năng
+        let isCurrentUserAdmin = true; 
+
+        // Dữ liệu dự án được lưu trữ cục bộ
+        let projects = {}; // { projectId: { ..., tasks: [{...}, {...}] } }
+        let currentProjectId = null; // ID của dự án hiện tại đang được chọn
+
+        // Tham chiếu đến các phần tử DOM
+        const loginScreen = document.getElementById('login-screen'); // Màn hình đăng nhập mới (giờ đã ẩn)
+        const mainApp = document.getElementById('app'); // Ứng dụng Kanban chính
+        const displayUserId = document.getElementById('display-user-id');
+
+        const taskFormContainer = document.getElementById('add-task-container');
+        const taskForm = document.getElementById('add-task-form');
+        const taskInput = document.getElementById('task-input');
+        const columns = document.querySelectorAll('.kanban-column'); // Tất cả các cột Kanban
+        const authInfo = document.getElementById('auth-info'); // Hiển thị trạng thái xác thực
+        const projectSelect = document.getElementById('project-select'); // Dropdown chọn dự án
+        const createProjectBtn = document.getElementById('create-project-btn'); // Nút tạo dự án mới
+        const currentProjectDetailsDiv = document.getElementById('current-project-details'); // Hiển thị chi tiết dự án
+        const burndownChartSection = document.getElementById('burndown-chart-section'); // Phần biểu đồ Burndown
+        const editProjectBtn = document.getElementById('edit-project-btn'); // Nút chỉnh sửa dự án
+        const manageMembersBtn = document.getElementById('manage-members-btn'); // Nút quản lý thành viên
+        const deleteProjectBtn = document.getElementById('delete-project-btn'); // Nút xóa dự án
+        const displayProjectMembers = document.getElementById('display-project-members'); // Hiển thị danh sách thành viên trên UI chính
+        
+        // Tham chiếu modal tạo/chỉnh sửa dự án và các trường input mới
+        const createProjectModal = document.getElementById('create-project-modal');
+        const projectModalTitle = document.getElementById('project-modal-title'); // Tiêu đề modal
+        const newProjectNameInput = document.getElementById('new-project-name-input');
+        const projectDescriptionInput = document.getElementById('project-description-input');
+        const projectStartDateInput = document.getElementById('project-start-date-input');
+        const projectEndDateInput = document.getElementById('project-end-date-input');
+        const projectStatusSelect = document.getElementById('project-status-select');
+        const confirmCreateProjectBtn = document.getElementById('confirm-create-project-btn'); // Đổi tên thành "Save Changes" khi chỉnh sửa
+        const cancelCreateProjectBtn = document.getElementById('cancel-create-project-btn');
+        const editingProjectIdInput = document.getElementById('editing-project-id'); // Input ẩn để lưu ID dự án đang chỉnh sửa
+
+        // Tham chiếu đến các phần tử hiển thị chi tiết dự án
+        const displayProjectName = document.getElementById('display-project-name');
+        const displayProjectDescription = document.getElementById('display-project-description');
+        const displayProjectStartDate = document.getElementById('display-project-start-date');
+        const displayProjectEndDate = document.getElementById('display-project-end-date');
+        const displayProjectStatus = document.getElementById('display-project-status');
+
+        // Tham chiếu modal ghi chú subtask
+        const subtaskNoteModal = document.getElementById('subtask-note-modal');
+        const subtaskNoteTextarea = document.getElementById('subtask-note-textarea');
+        const editingTaskIdInput = document.getElementById('editing-task-id');
+        const editingSubtaskIndexInput = document.getElementById('editing-subtask-index');
+        const saveSubtaskNoteBtn = document.getElementById('save-subtask-note-btn');
+        const cancelSubtaskNoteBtn = document.getElementById('cancel-subtask-note-btn');
+
+        // Tham chiếu modal quản lý thành viên
+        const manageMembersModal = document.getElementById('manage-members-modal');
+        const currentMembersList = document.getElementById('current-members-list');
+        const newMemberIdInput = document.getElementById('new-member-id-input');
+        const addMemberBtn = document.getElementById('add-member-btn');
+        const closeMembersModalBtn = document.getElementById('close-members-modal-btn');
+
+        // Tham chiếu modal chi tiết tác vụ và các phần tử liên quan
+        const taskDetailsModal = document.getElementById('task-details-modal');
+        const taskDetailsTextDisplay = document.getElementById('task-details-text-display');
+        const commentsList = document.getElementById('comments-list');
+        const newCommentInput = document.getElementById('new-comment-input');
+        const addCommentBtn = document.getElementById('add-comment-btn');
+        const taskIdForComments = document.getElementById('task-id-for-comments');
+        const closeTaskDetailsModalBtn = document.getElementById('close-task-details-modal-btn');
+
+        let burndownChartInstance = null; // Biến để lưu trữ thể hiện của biểu đồ Burndown
+
+        /**
+         * Tải dữ liệu dự án từ LocalStorage.
+         * Nếu không có dữ liệu, tạo một dự án mặc định.
+         */
+        function loadProjects() {
+            const storedProjects = localStorage.getItem('kanbanProjects');
+            if (storedProjects) {
+                projects = JSON.parse(storedProjects);
+            } else {
+                // Tạo một dự án mặc định nếu chưa có
+                const defaultProjectId = 'default-project-' + Date.now();
+                projects[defaultProjectId] = {
+                    id: defaultProjectId,
+                    name: 'Dự án của tôi (Mặc định)',
+                    description: 'Đây là dự án Kanban đầu tiên của bạn. Bạn có thể chỉnh sửa nó hoặc tạo một dự án mới.',
+                    startDate: new Date().toISOString().substring(0, 10), // Ngày hiện tại
+                    endDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10), // 7 ngày sau
+                    status: 'Active',
+                    createdBy: userId,
+                    createdAt: new Date().toISOString(),
+                    members: [userId], // Người tạo là thành viên mặc định
+                    tasks: [] // Mảng tác vụ trống
+                };
+                saveProjects(); // Lưu dự án mặc định
+            }
+            // Đảm bảo có ít nhất một dự án được chọn nếu có dự án tồn tại
+            if (Object.keys(projects).length > 0 && !currentProjectId) {
+                currentProjectId = Object.keys(projects)[0];
+            }
+            updateProjectSelect(); // Cập nhật dropdown chọn dự án
+        }
+
+        /**
+         * Lưu dữ liệu dự án vào LocalStorage.
+         */
+        function saveProjects() {
+            localStorage.setItem('kanbanProjects', JSON.stringify(projects));
+        }
+
+        /**
+         * Cập nhật dropdown chọn dự án.
+         */
+        function updateProjectSelect() {
+            projectSelect.innerHTML = '<option value="">Chọn một dự án</option>';
+            let hasCurrentProjectInList = false;
+            for (const id in projects) {
+                const project = projects[id];
+                const option = document.createElement('option');
+                option.value = project.id;
+                option.textContent = project.name;
+                projectSelect.appendChild(option);
+                if (project.id === currentProjectId) {
+                    hasCurrentProjectInList = true;
+                }
+            }
+            if (currentProjectId && hasCurrentProjectInList) {
+                projectSelect.value = currentProjectId;
+            } else if (Object.keys(projects).length > 0) {
+                // Chọn dự án đầu tiên nếu dự án hiện tại không còn hoặc chưa có
+                currentProjectId = Object.keys(projects)[0];
+                projectSelect.value = currentProjectId;
+            } else {
+                currentProjectId = null;
+                projectSelect.value = "";
+            }
+            updateUIForCurrentProject();
+        }
+
+        /**
+         * Cập nhật toàn bộ UI dựa trên dự án hiện tại được chọn.
+         */
+        function updateUIForCurrentProject() {
+            const project = projects[currentProjectId];
+            if (project) {
+                // Hiển thị chi tiết dự án
+                displayProjectName.textContent = project.name;
+                displayProjectDescription.textContent = project.description || 'Không có mô tả.';
+                displayProjectStartDate.textContent = project.startDate ? new Date(project.startDate).toLocaleDateString('vi-VN') : 'Chưa đặt';
+                displayProjectEndDate.textContent = project.endDate ? new Date(project.endDate).toLocaleDateString('vi-VN') : 'Chưa đặt';
+                displayProjectStatus.textContent = project.status || 'Active';
+
+                // Cập nhật thành viên (chỉ để hiển thị người dùng cục bộ cho ứng dụng này)
+                const membersDisplay = project.members && project.members.length > 0 
+                                     ? project.members.map(id => id.substring(0, 8) + '...').join(', ') 
+                                     : 'Chưa có thành viên.';
+                displayProjectMembers.textContent = membersDisplay;
+
+
+                currentProjectDetailsDiv.classList.remove('hidden');
+                taskFormContainer.classList.remove('hidden'); // Luôn hiển thị form thêm tác vụ
+                burndownChartSection.classList.remove('hidden'); // Luôn hiển thị biểu đồ
+                
+                renderTasks(); // Render tác vụ của dự án hiện tại
+                const burndownData = calculateBurndownData(project.tasks, project.startDate, project.endDate);
+                renderBurndownChart(burndownData);
+
+            } else {
+                // Ẩn tất cả các phần tử liên quan đến dự án nếu không có dự án nào được chọn
+                currentProjectDetailsDiv.classList.add('hidden');
+                taskFormContainer.classList.add('hidden');
+                burndownChartSection.classList.add('hidden');
+                // Xóa tác vụ khỏi UI
+                document.querySelectorAll('.task-list').forEach(list => list.innerHTML = '');
+            }
+        }
+
+        /**
+         * Render tất cả các tác vụ của dự án hiện tại vào các cột Kanban tương ứng.
+         */
+        function renderTasks() {
+            document.querySelectorAll('.task-list').forEach(list => list.innerHTML = '');
+            const currentProject = projects[currentProjectId];
+            if (currentProject && currentProject.tasks) {
+                currentProject.tasks.forEach(task => {
+                    const column = document.getElementById(`${task.status}-tasks`);
+                    if (column) {
+                        const taskElement = createTaskElement(task);
+                        column.appendChild(taskElement);
+                    }
+                });
+            }
+        }
+
+        /**
+         * Tạo một phần tử DOM cho một tác vụ.
+         * Thêm chức năng kéo thả và xóa.
+         * @param {Object} task - Đối tượng tác vụ.
+         * @returns {HTMLElement} Phần tử DOM tác vụ đã tạo.
+         */
+        function createTaskElement(task) {
+            const div = document.createElement('div');
+            div.className = 'task-card bg-white p-4 rounded-lg shadow-sm border-l-4 border-indigo-400 cursor-pointer is-admin'; // Mặc định là admin cho chức năng kéo thả
+            div.setAttribute('data-id', task.id);
+            div.setAttribute('draggable', 'true');
+            div.addEventListener('dragstart', handleDragStart);
+            div.addEventListener('dragend', handleDragEnd);
+            div.addEventListener('click', (e) => {
+                if (!e.target.closest('button') && !e.target.closest('input')) {
+                    openTaskDetailsModal(task);
+                }
+            });
+
+            const deleteButton = document.createElement('button');
+            deleteButton.textContent = '×';
+            deleteButton.className = 'float-right font-bold text-red-500 hover:text-red-700 text-xl leading-none px-2 rounded-full';
+            deleteButton.onclick = (e) => {
+                e.stopPropagation();
+                handleDeleteTask(task.id);
+            };
+            div.appendChild(deleteButton);
+
+            const text = document.createElement('p');
+            text.textContent = task.text;
+            text.className = 'text-gray-800 font-semibold mb-2';
+            div.appendChild(text);
+
+            if (task.comments && task.comments.length > 0) {
+                const commentsCount = document.createElement('p');
+                commentsCount.className = 'text-xs text-gray-500 italic mt-1';
+                commentsCount.textContent = `💬 ${task.comments.length} comments`;
+                div.appendChild(commentsCount);
+            }
+
+            // --- Subtasks/Checklist section ---
+            const subtasksContainer = document.createElement('div');
+            subtasksContainer.className = 'mt-3 pt-3 border-t border-gray-200';
+            
+            if (task.subtasks && task.subtasks.length > 0) {
+                const subtasksHeader = document.createElement('p');
+                subtasksHeader.className = 'text-sm font-semibold text-gray-600 mb-2';
+                subtasksHeader.textContent = 'Subtasks:';
+                subtasksContainer.appendChild(subtasksHeader);
+
+                task.subtasks.forEach((subtask, index) => {
+                    const subtaskItem = document.createElement('div');
+                    subtaskItem.className = 'flex items-center justify-between text-sm mb-1';
+                    
+                    const subtaskContent = document.createElement('label');
+                    subtaskContent.className = 'flex items-center flex-grow cursor-pointer';
+
+                    const subtaskCheckbox = document.createElement('input');
+                    subtaskCheckbox.type = 'checkbox';
+                    subtaskCheckbox.checked = subtask.isCompleted;
+                    subtaskCheckbox.className = 'mr-2 h-4 w-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500';
+                    subtaskCheckbox.addEventListener('change', () => handleToggleSubtask(task.id, index));
+
+                    const subtaskTextSpan = document.createElement('span');
+                    subtaskTextSpan.textContent = subtask.text;
+                    subtaskTextSpan.className = subtask.isCompleted ? 'line-through text-gray-500' : 'text-gray-700';
+
+                    subtaskContent.appendChild(subtaskCheckbox);
+                    subtaskContent.appendChild(subtaskTextSpan);
+                    subtaskItem.appendChild(subtaskContent);
+
+                    // --- Note Button for Subtask ---
+                    const subtaskActionsDiv = document.createElement('div');
+                    subtaskActionsDiv.className = 'flex items-center gap-1';
+
+                    // Note button
+                    const noteButton = document.createElement('button');
+                    noteButton.textContent = '📝'; // Emoji bút chì
+                    noteButton.className = 'text-gray-500 hover:text-gray-700 p-1 rounded';
+                    noteButton.title = subtask.note ? `View Note: ${subtask.note}` : 'Add Note';
+                    noteButton.onclick = (e) => {
+                        e.stopPropagation();
+                        openSubtaskNoteModal(task.id, index, subtask.note || '');
+                    };
+                    subtaskActionsDiv.appendChild(noteButton);
+
+                    // Delete subtask button
+                    const deleteSubtaskButton = document.createElement('button');
+                    deleteSubtaskButton.textContent = 'x';
+                    deleteSubtaskButton.className = 'text-xs font-bold text-red-400 hover:text-red-600 p-1 rounded';
+                    deleteSubtaskButton.onclick = (e) => {
+                        e.stopPropagation();
+                        handleDeleteSubtask(task.id, index);
+                    };
+                    subtaskActionsDiv.appendChild(deleteSubtaskButton);
+
+                    subtaskItem.appendChild(subtaskActionsDiv);
+                    subtasksContainer.appendChild(subtaskItem);
+                    
+                    // Display subtask note if it exists and is not empty
+                    if (subtask.note && subtask.note.trim() !== '') {
+                        const subtaskNoteDisplay = document.createElement('p');
+                        subtaskNoteDisplay.className = 'text-xs text-gray-500 italic ml-6 mb-1 break-words';
+                        subtaskNoteDisplay.textContent = subtask.note;
+                        subtasksContainer.appendChild(subtaskNoteDisplay);
+                    }
+                });
+            }
+
+            const addSubtaskDiv = document.createElement('div');
+            addSubtaskDiv.className = 'flex mt-2 gap-2';
+
+            const newSubtaskInput = document.createElement('input');
+            newSubtaskInput.type = 'text';
+            newSubtaskInput.placeholder = 'Add subtask...';
+            newSubtaskInput.className = 'flex-grow p-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500';
+
+            const addSubtaskButton = document.createElement('button');
+            addSubtaskButton.textContent = '+';
+            addSubtaskButton.className = 'bg-indigo-500 text-white p-2 rounded-md hover:bg-indigo-600 transition';
+            addSubtaskButton.onclick = () => handleAddSubtask(task.id, newSubtaskInput.value);
+
+            addSubtaskDiv.appendChild(newSubtaskInput);
+            addSubtaskDiv.appendChild(addSubtaskButton);
+            subtasksContainer.appendChild(addSubtaskDiv);
+
+            div.appendChild(subtasksContainer);
+
+            return div;
+        }
+
+        /**
+         * Mở modal chi tiết tác vụ và điền dữ liệu.
+         * @param {Object} task - Đối tượng tác vụ cần hiển thị/bình luận.
+         */
+        function openTaskDetailsModal(task) {
+            taskDetailsTextDisplay.textContent = task.text || '';
+            taskIdForComments.value = task.id; // Lưu ID tác vụ cho việc thêm bình luận
+
+            renderComments(task.comments || []); // Render các bình luận hiện có
+
+            // Luôn cho phép bình luận trong phiên bản local
+            newCommentInput.disabled = false;
+            addCommentBtn.disabled = false;
+            newCommentInput.placeholder = "Thêm bình luận...";
+
+            taskDetailsModal.classList.remove('hidden');
+            newCommentInput.focus();
+        }
+
+        /**
+         * Render danh sách các bình luận trong modal chi tiết tác vụ.
+         * @param {Array<Object>} commentsArray - Mảng các đối tượng bình luận.
+         */
+        function renderComments(commentsArray) {
+            commentsList.innerHTML = ''; // Xóa các bình luận cũ
+            if (commentsArray.length === 0) {
+                commentsList.textContent = 'Chưa có bình luận nào.';
+                commentsList.classList.add('text-gray-500', 'italic');
+                return;
+            }
+            commentsList.classList.remove('text-gray-500', 'italic');
+            commentsArray.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp)); // Sắp xếp theo thời gian
+            
+            commentsArray.forEach(comment => {
+                const commentItem = document.createElement('div');
+                commentItem.className = 'p-2 bg-white rounded-md shadow-sm mb-2 text-sm border-l-2 border-blue-300';
+                
+                const commentHeader = document.createElement('div');
+                commentHeader.className = 'flex justify-between items-center mb-1';
+                
+                const commenterIdSpan = document.createElement('span');
+                commenterIdSpan.className = 'font-semibold text-blue-700';
+                commenterIdSpan.textContent = comment.commenterId.substring(0, 8) + '...'; // Rút gọn ID người dùng
+                commentHeader.appendChild(commenterIdSpan);
+
+                const timestampSpan = document.createElement('span');
+                timestampSpan.className = 'text-xs text-gray-500';
+                const date = new Date(comment.timestamp);
+                timestampSpan.textContent = date.toLocaleDateString('vi-VN') + ' ' + date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+                commentHeader.appendChild(timestampSpan);
+
+                commentItem.appendChild(commentHeader);
+
+                const commentTextP = document.createElement('p');
+                commentTextP.className = 'text-gray-800 break-words';
+                commentTextP.textContent = comment.text;
+                commentItem.appendChild(commentTextP);
+
+                commentsList.appendChild(commentItem);
+            });
+            commentsList.scrollTop = commentsList.scrollHeight; // Cuộn xuống dưới cùng để xem bình luận mới nhất
+        }
+
+        /**
+         * Thêm bình luận vào tác vụ hiện tại.
+         */
+        addCommentBtn.addEventListener('click', () => {
+            const taskId = taskIdForComments.value;
+            const commentText = newCommentInput.value.trim();
+
+            if (!taskId || !currentProjectId || !commentText) {
+                showModal("Vui lòng nhập bình luận.");
+                return;
+            }
+
+            const currentProject = projects[currentProjectId];
+            const task = currentProject.tasks.find(t => t.id === taskId);
+
+            if (task) {
+                if (!task.comments) task.comments = [];
+                const newComment = {
+                    text: commentText,
+                    commenterId: userId,
+                    timestamp: new Date().toISOString()
+                };
+                task.comments.push(newComment);
+                saveProjects(); // Lưu thay đổi
+                newCommentInput.value = ''; // Xóa trường nhập liệu
+                renderComments(task.comments); // Cập nhật hiển thị bình luận trong modal
+            } else {
+                showModal("Không tìm thấy tác vụ để thêm bình luận.");
+            }
+        });
+
+        closeTaskDetailsModalBtn.addEventListener('click', () => {
+            taskDetailsModal.classList.add('hidden'); // Ẩn modal chi tiết tác vụ
+        });
+
+
+        /**
+         * Xử lý việc gửi form thêm tác vụ.
+         * Thêm một tác vụ mới vào dự án hiện tại.
+         * @param {Event} e - Sự kiện gửi form.
+         */
+        async function handleAddTask(e) {
+            e.preventDefault();
+            if (!currentProjectId) {
+                showModal("Vui lòng chọn hoặc tạo một dự án trước khi thêm tác vụ.");
+                return;
+            }
+            const taskText = taskInput.value.trim();
+            if (taskText) {
+                const currentProject = projects[currentProjectId];
+                if (currentProject) {
+                    const newTask = { 
+                        id: 'task-' + Date.now(), // ID duy nhất cho tác vụ
+                        text: taskText, 
+                        status: 'todo',
+                        createdAt: new Date().toISOString(),
+                        subtasks: [],
+                        comments: []
+                    };
+                    currentProject.tasks.push(newTask);
+                    saveProjects(); // Lưu thay đổi
+                    taskInput.value = ''; // Xóa trường nhập liệu
+                    renderTasks(); // Render lại tác vụ
+                }
+            }
+        }
+
+        /**
+         * Xử lý thêm một subtask vào một tác vụ cụ thể.
+         * @param {string} taskId - ID của tác vụ cha.
+         * @param {string} subtaskText - Nội dung của subtask mới.
+         */
+        function handleAddSubtask(taskId, subtaskText) {
+            if (!currentProjectId || !subtaskText.trim()) return;
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                const task = currentProject.tasks.find(t => t.id === taskId);
+                if (task) {
+                    if (!task.subtasks) task.subtasks = [];
+                    const newSubtask = { text: subtaskText.trim(), isCompleted: false, note: '' };
+                    task.subtasks.push(newSubtask);
+                    saveProjects();
+                    renderTasks(); // Render lại để cập nhật UI
+                }
+            }
+        }
+
+        /**
+         * Xử lý việc chuyển đổi trạng thái hoàn thành của một subtask.
+         * @param {string} taskId - ID của tác vụ cha.
+         * @param {number} subtaskIndex - Chỉ số của subtask trong mảng.
+         */
+        function handleToggleSubtask(taskId, subtaskIndex) {
+            if (!currentProjectId) return;
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                const task = currentProject.tasks.find(t => t.id === taskId);
+                if (task && task.subtasks && subtaskIndex >= 0 && subtaskIndex < task.subtasks.length) {
+                    task.subtasks[subtaskIndex].isCompleted = !task.subtasks[subtaskIndex].isCompleted;
+                    saveProjects();
+                    renderTasks(); // Render lại để cập nhật UI
+                }
+            }
+        }
+
+        /**
+         * Xử lý xóa một subtask khỏi một tác vụ.
+         * @param {string} taskId - ID của tác vụ cha.
+         * @param {number} subtaskIndex - Chỉ số của subtask cần xóa.
+         */
+        function handleDeleteSubtask(taskId, subtaskIndex) {
+            if (!currentProjectId) return;
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                const task = currentProject.tasks.find(t => t.id === taskId);
+                if (task && task.subtasks && subtaskIndex >= 0 && subtaskIndex < task.subtasks.length) {
+                    task.subtasks.splice(subtaskIndex, 1); // Xóa subtask tại chỉ số
+                    saveProjects();
+                    renderTasks(); // Render lại để cập nhật UI
+                }
+            }
+        }
+
+        /**
+         * Xử lý mở modal chỉnh sửa ghi chú subtask.
+         * @param {string} taskId - ID của tác vụ cha.
+         * @param {number} subtaskIndex - Chỉ số của subtask.
+         * @param {string} currentNote - Nội dung ghi chú hiện tại.
+         */
+        function openSubtaskNoteModal(taskId, subtaskIndex, currentNote) {
+            editingTaskIdInput.value = taskId;
+            editingSubtaskIndexInput.value = subtaskIndex;
+            subtaskNoteTextarea.value = currentNote;
+            subtaskNoteModal.classList.remove('hidden');
+            subtaskNoteTextarea.focus();
+        }
+
+        /**
+         * Xử lý lưu ghi chú subtask vào LocalStorage.
+         */
+        saveSubtaskNoteBtn.addEventListener('click', () => {
+            const taskId = editingTaskIdInput.value;
+            const subtaskIndex = parseInt(editingSubtaskIndexInput.value);
+            const newNoteContent = subtaskNoteTextarea.value.trim();
+
+            if (!taskId || isNaN(subtaskIndex) || !currentProjectId) {
+                showModal("Lỗi: Không tìm thấy thông tin subtask.");
+                return;
+            }
+
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                const task = currentProject.tasks.find(t => t.id === taskId);
+                if (task && task.subtasks && subtaskIndex >= 0 && subtaskIndex < task.subtasks.length) {
+                    task.subtasks[subtaskIndex].note = newNoteContent;
+                    saveProjects();
+                    subtaskNoteModal.classList.add('hidden');
+                    showModal("Ghi chú đã được lưu.");
+                    renderTasks(); // Render lại để cập nhật UI
+                } else {
+                    showModal("Lỗi: Không tìm thấy tác vụ hoặc chỉ số subtask không hợp lệ.");
+                }
+            } else {
+                showModal("Lỗi: Không tìm thấy dự án hiện tại.");
+            }
+        });
+
+        cancelSubtaskNoteBtn.addEventListener('click', () => {
+            subtaskNoteModal.classList.add('hidden'); // Ẩn modal ghi chú subtask
+        });
+
+        /**
+         * Cập nhật trạng thái của một tác vụ.
+         * Kích hoạt pháo hoa nếu tác vụ được chuyển sang 'done'.
+         * @param {string} taskId - ID của tác vụ cần cập nhật.
+         * @param {string} newStatus - Trạng thái mới ('todo', 'inprogress', 'done').
+         */
+        function handleUpdateTaskStatus(taskId, newStatus) {
+            if (!currentProjectId) return;
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                const task = currentProject.tasks.find(t => t.id === taskId);
+                if (task) {
+                    task.status = newStatus;
+                    if (newStatus === 'done') {
+                        task.completedAt = new Date().toISOString();
+                        triggerConfetti();
+                    } else {
+                        task.completedAt = null;
+                    }
+                    saveProjects();
+                    renderTasks(); // Render lại để cập nhật UI
+                }
+            }
+        }
+
+        /**
+         * Xóa một tác vụ.
+         * @param {string} taskId - ID của tác vụ cần xóa.
+         */
+        function handleDeleteTask(taskId) {
+            if (!currentProjectId) return;
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                currentProject.tasks = currentProject.tasks.filter(t => t.id !== taskId);
+                saveProjects();
+                renderTasks(); // Render lại để cập nhật UI
+            }
+        }
+
+        // --- Logic Kéo thả (Drag and Drop) ---
+        let draggedItemId = null; // Lưu trữ ID của tác vụ đang được kéo
+
+        /**
+         * Xử lý bắt đầu thao tác kéo.
+         * Lưu trữ ID của tác vụ được kéo và áp dụng kiểu dáng kéo.
+         * @param {Event} e - Sự kiện dragstart.
+         */
+        function handleDragStart(e) {
+            draggedItemId = e.target.getAttribute('data-id');
+            e.target.classList.add('dragging'); // Thêm lớp dragging để có phản hồi trực quan
+        }
+
+        /**
+         * Xử lý kết thúc thao tác kéo.
+         * Xóa kiểu dáng kéo.
+         * @param {Event} e - Sự kiện dragend.
+         */
+        function handleDragEnd(e) {
+            e.target.classList.remove('dragging'); // Xóa lớp dragging
+            draggedItemId = null; // Xóa ID của mục được kéo
+        }
+
+        /**
+         * Ngăn chặn hành vi mặc định cho dragover để cho phép thả.
+         * @param {Event} e - Sự kiện dragover.
+         */
+        function handleDragOver(e) {
+            e.preventDefault(); // Rất cần thiết để cho phép thả
+        }
+
+        /**
+         * Xử lý việc thả một tác vụ vào một cột.
+         * Cập nhật trạng thái của tác vụ trong LocalStorage.
+         * @param {Event} e - Sự kiện drop.
+         */
+        function handleDrop(e) {
+            e.preventDefault();
+            if (!draggedItemId || !currentProjectId) return;
+
+            const targetColumn = e.target.closest('.kanban-column');
+            if (targetColumn) {
+                const newStatus = targetColumn.getAttribute('data-status'); // Lấy trạng thái của cột đích
+                handleUpdateTaskStatus(draggedItemId, newStatus); // Cập nhật trạng thái tác vụ
+            }
+        }
+
+        // Thêm các listener sự kiện kéo thả vào mỗi cột Kanban
+        columns.forEach(column => {
+            column.addEventListener('dragover', handleDragOver);
+            column.addEventListener('drop', handleDrop);
+        });
+
+        // --- Animation Pháo hoa ---
+        /**
+         * Kích hoạt animation pháo hoa để ăn mừng.
+         * Tạo nhiều mảnh pháo hoa với các thuộc tính ngẫu nhiên.
+         */
+        function triggerConfetti() {
+            const container = document.getElementById('confetti-container');
+            const colors = ['#ef4444', '#f97316', '#eab308', '#84cc16', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6', '#8b5cf6', '#d946ef'];
+            for (let i = 0; i < 100; i++) {
+                const confetti = document.createElement('div');
+                confetti.classList.add('confetti');
+                confetti.style.left = `${Math.random() * 100}vw`; // Vị trí ngang ngẫu nhiên
+                confetti.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)]; // Màu sắc ngẫu nhiên
+                confetti.style.animationDuration = `${Math.random() * 2 + 3}s`; // Thời lượng ngẫu nhiên (3-5s)
+                confetti.style.animationDelay = `${Math.random() * 1}s`; // Độ trễ ngẫu nhiên
+                container.appendChild(confetti);
+                // Xóa pháo hoa sau khi animation để dọn dẹp DOM
+                setTimeout(() => confetti.remove(), 5000); 
+            }
+        }
+        
+        // --- Logic Modal tùy chỉnh (thay thế alert/confirm) ---
+        const modal = document.getElementById('custom-modal');
+        const modalMessage = document.getElementById('modal-message');
+        const modalCloseBtn = document.getElementById('modal-close-btn');
+
+        /**
+         * Hiển thị một modal tùy chỉnh với một thông báo đã cho.
+         * @param {string} message - Thông báo cần hiển thị trong modal.
+         */
+        function showModal(message) {
+            modalMessage.textContent = message;
+            modal.classList.remove('hidden'); // Hiển thị modal
+        }
+
+        // Listener sự kiện để đóng modal
+        modalCloseBtn.addEventListener('click', () => modal.classList.add('hidden'));
+
+        // --- Logic quản lý dự án ---
+        // Nút "Create New Project"
+        createProjectBtn.addEventListener('click', () => {
+            // Reset các trường input trong modal
+            projectModalTitle.textContent = "Create New Project"; // Đặt lại tiêu đề modal
+            newProjectNameInput.value = '';
+            projectDescriptionInput.value = '';
+            projectStartDateInput.value = '';
+            projectEndDateInput.value = '';
+            projectStatusSelect.value = 'Active'; // Đặt trạng thái mặc định
+            confirmCreateProjectBtn.textContent = "Create Project"; // Đặt lại text nút
+            editingProjectIdInput.value = ''; // Xóa ID dự án đang chỉnh sửa
+
+            createProjectModal.classList.remove('hidden'); // Hiển thị modal tạo dự án
+            newProjectNameInput.focus();
+        });
+
+        // Nút "Edit Project"
+        editProjectBtn.addEventListener('click', () => {
+            if (!currentProjectId) {
+                showModal("Vui lòng chọn một dự án để chỉnh sửa.");
+                return;
+            }
+            const projectToEdit = projects[currentProjectId];
+            if (projectToEdit) {
+                projectModalTitle.textContent = "Edit Project Details"; // Đổi tiêu đề modal
+                newProjectNameInput.value = projectToEdit.name || '';
+                projectDescriptionInput.value = projectToEdit.description || '';
+                projectStartDateInput.value = projectToEdit.startDate || '';
+                projectEndDateInput.value = projectToEdit.endDate || '';
+                projectStatusSelect.value = projectToEdit.status || 'Active';
+                confirmCreateProjectBtn.textContent = "Save Changes"; // Đổi text nút thành "Save Changes"
+                editingProjectIdInput.value = projectToEdit.id; // Lưu ID dự án đang chỉnh sửa vào input ẩn
+
+                createProjectModal.classList.remove('hidden'); // Hiển thị modal
+                newProjectNameInput.focus();
+            } else {
+                showModal("Lỗi: Không tìm thấy dữ liệu dự án để chỉnh sửa.");
+            }
+        });
+
+        // Nút "Delete Project"
+        deleteProjectBtn.addEventListener('click', () => {
+            if (!currentProjectId) {
+                showModal("Vui lòng chọn một dự án để xóa.");
+                return;
+            }
+            if (confirm("Bạn có chắc chắn muốn xóa dự án này? Thao tác này không thể hoàn tác.")) { // Sử dụng confirm tạm thời cho chức năng xóa
+                 delete projects[currentProjectId];
+                 saveProjects();
+                 currentProjectId = null; // Đặt lại dự án hiện tại
+                 updateProjectSelect(); // Cập nhật dropdown và UI
+                 showModal("Dự án đã được xóa.");
+            }
+        });
+
+
+        // Nút xác nhận tạo/chỉnh sửa dự án
+        confirmCreateProjectBtn.addEventListener('click', async () => {
+            const projectName = newProjectNameInput.value.trim();
+            const projectDescription = projectDescriptionInput.value.trim();
+            const projectStartDate = newProjectNameInput.value.trim();
+            const projectEndDate = newProjectNameInput.value.trim();
+            const projectStatus = projectStatusSelect.value;
+            const projectIdToModify = editingProjectIdInput.value; // Lấy ID dự án nếu đang chỉnh sửa
+
+            if (projectName && projectStartDate && projectEndDate) { // Yêu cầu ngày bắt đầu và ngày kết thúc
+                if (new Date(projectStartDate) > new Date(projectEndDate)) {
+                    showModal("Ngày kết thúc không thể trước Ngày bắt đầu.");
+                    return;
+                }
+                if (projectIdToModify && projects[projectIdToModify]) { // Chế độ chỉnh sửa
+                    const project = projects[projectIdToModify];
+                    project.name = projectName;
+                    project.description = projectDescription;
+                    project.startDate = projectStartDate;
+                    project.endDate = projectEndDate;
+                    project.status = projectStatus;
+                    saveProjects();
+                    showModal("Dự án đã được cập nhật thành công!");
+                } else { // Chế độ tạo mới
+                    const newProjectId = 'project-' + Date.now();
+                    projects[newProjectId] = {
+                        id: newProjectId,
+                        name: projectName,
+                        description: projectDescription,
+                        startDate: projectStartDate,
+                        endDate: projectEndDate,
+                        status: projectStatus,
+                        createdBy: userId,
+                        createdAt: new Date().toISOString(),
+                        members: [userId], // Người tạo là thành viên mặc định
+                        tasks: [] // Khởi tạo mảng tác vụ trống
+                    };
+                    currentProjectId = newProjectId; // Đặt dự án mới làm dự án hiện tại
+                    saveProjects();
+                    showModal("Dự án đã được tạo thành công!");
+                }
+                createProjectModal.classList.add('hidden');
+                updateProjectSelect(); // Cập nhật dropdown và UI
+            } else {
+                showModal("Tên dự án, Ngày bắt đầu và Ngày kết thúc là bắt buộc.");
+            }
+        });
+
+        cancelCreateProjectBtn.addEventListener('click', () => {
+            createProjectModal.classList.add('hidden'); // Ẩn modal tạo/chỉnh sửa dự án
+        });
+
+        projectSelect.addEventListener('change', (e) => {
+            currentProjectId = e.target.value;
+            updateUIForCurrentProject();
+        });
+
+        /**
+         * Tính toán dữ liệu cho Burndown Chart.
+         * @param {Array<Object>} tasks - Mảng các tác vụ của dự án.
+         * @param {string} startDateStr - Ngày bắt đầu dự án (ISO string YYYY-MM-DD).
+         * @param {string} endDateStr - Ngày kết thúc dự án (ISO string YYYY-MM-DD).
+         * @returns {Object} Dữ liệu biểu đồ với labels, idealData, actualData.
+         */
+        function calculateBurndownData(tasks, startDateStr, endDateStr) {
+            const startDate = new Date(startDateStr);
+            const endDate = new Date(endDateStr);
+
+            // Đảm bảo endDate là cuối ngày để bao gồm toàn bộ ngày đó
+            endDate.setHours(23, 59, 59, 999); 
+
+            const labels = []; // Các ngày trên trục X
+            const idealBurndown = []; // Đường lý tưởng
+            const actualBurndown = []; // Đường thực tế
+
+            let currentDate = new Date(startDate);
+            currentDate.setHours(0, 0, 0, 0); // Đảm bảo bắt đầu từ đầu ngày
+
+            const allTasksCreatedByEndDate = tasks.filter(task => 
+                task.createdAt && new Date(task.createdAt) <= endDate
+            ).length; // Tổng số tác vụ được tạo đến hết ngày kết thúc dự án
+
+            // Tổng số tác vụ đang tồn tại hoặc đã hoàn thành trong phạm vi dự án
+            const initialTotalTasks = tasks.filter(task => 
+                task.createdAt && new Date(task.createdAt) <= endDate
+            ).length;
+
+            const totalDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1; // Số ngày bao gồm cả ngày bắt đầu và kết thúc
+
+            for (let i = 0; currentDate <= endDate; i++) {
+                labels.push(currentDate.toLocaleDateString('vi-VN'));
+
+                // Tính toán điểm lý tưởng (Burndown lý tưởng)
+                // Số tác vụ lý tưởng còn lại tại ngày hiện tại
+                const idealRemaining = initialTotalTasks - (initialTotalTasks / (totalDays - 1)) * i;
+                idealBurndown.push(Math.max(0, idealRemaining)); // Không cho phép giá trị âm
+
+                // Tính toán điểm thực tế (Burndown thực tế)
+                let tasksRemainingActual = initialTotalTasks;
+                tasks.forEach(task => {
+                    const taskCreatedAt = new Date(task.createdAt);
+                    taskCreatedAt.setHours(0, 0, 0, 0);
+
+                    // Chỉ tính những tác vụ được tạo trước hoặc vào ngày hiện tại
+                    if (taskCreatedAt <= currentDate) {
+                        if (task.status === 'done' && task.completedAt) {
+                            const taskCompletedAt = new Date(task.completedAt);
+                            taskCompletedAt.setHours(23, 59, 59, 999); // Hoàn thành vào cuối ngày
+
+                            // Nếu tác vụ đã hoàn thành trước hoặc vào cuối ngày hiện tại
+                            if (taskCompletedAt <= currentDate) {
+                                tasksRemainingActual--;
+                            }
+                        }
+                    }
+                });
+                actualBurndown.push(Math.max(0, tasksRemainingActual)); // Không cho phép giá trị âm
+
+                currentDate.setDate(currentDate.getDate() + 1); // Chuyển sang ngày tiếp theo
+            }
+            
+            // Đảm bảo điểm cuối cùng của đường lý tưởng là 0
+            if (idealBurndown.length > 0) {
+                idealBurndown[idealBurndown.length - 1] = 0;
+            }
+
+
+            return { labels, idealBurndown, actualBurndown };
+        }
+
+
+        /**
+         * Vẽ hoặc cập nhật biểu đồ Burndown.
+         * @param {Object} burndownData - Dữ liệu đã được tính toán cho biểu đồ.
+         */
+        function renderBurndownChart(burndownData) {
+            const ctx = document.getElementById('burndownChart').getContext('2d');
+
+            if (burndownChartInstance) {
+                burndownChartInstance.destroy(); // Hủy biểu đồ cũ nếu có
+            }
+
+            burndownChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: burndownData.labels,
+                    datasets: [
+                        {
+                            label: 'Ideal Burndown',
+                            data: burndownData.idealBurndown,
+                            borderColor: 'rgb(75, 192, 192)',
+                            tension: 0.1,
+                            fill: false,
+                            borderDash: [5, 5] // Đường nét đứt
+                        },
+                        {
+                            label: 'Actual Burndown',
+                            data: burndownData.actualBurndown,
+                            borderColor: 'rgb(255, 99, 132)',
+                            tension: 0.1,
+                            fill: false
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false, // Cho phép canvas thay đổi kích thước linh hoạt
+                    plugins: {
+                        title: {
+                            display: false,
+                            text: 'Project Burndown Chart'
+                        }
+                    },
+                    scales: {
+                        x: {
+                            type: 'category',
+                            title: {
+                                display: true,
+                                text: 'Date'
+                            },
+                            grid: {
+                                display: false
+                            }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Tasks Remaining'
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // --- Logic quản lý thành viên dự án (nay là người dùng local) ---
+        manageMembersBtn.addEventListener('click', () => {
+            if (!currentProjectId) {
+                showModal("Vui lòng chọn một dự án để quản lý thành viên.");
+                return;
+            }
+            displayMembersInModal(); // Cập nhật danh sách thành viên trong modal
+            manageMembersModal.classList.remove('hidden'); // Hiện modal quản lý thành viên
+            newMemberIdInput.focus();
+        });
+
+        closeMembersModalBtn.addEventListener('click', () => {
+            manageMembersModal.classList.add('hidden'); // Ẩn modal quản lý thành viên
+        });
+
+        addMemberBtn.addEventListener('click', () => {
+            const newMemberId = newMemberIdInput.value.trim();
+            if (!newMemberId) {
+                showModal("Vui lòng nhập ID người dùng.");
+                return;
+            }
+            if (!currentProjectId) {
+                showModal("Vui lòng chọn một dự án để thêm thành viên.");
+                return;
+            }
+
+            const currentProject = projects[currentProjectId];
+            if (currentProject) {
+                if (!currentProject.members) currentProject.members = [];
+                if (currentProject.members.includes(newMemberId)) {
+                    showModal("Người dùng này đã là thành viên của dự án.");
+                    return;
+                }
+                currentProject.members.push(newMemberId);
+                saveProjects();
+                newMemberIdInput.value = ''; // Xóa input
+                showModal(`Người dùng ${newMemberId} đã được thêm vào dự án.`);
+                displayMembersInModal(); // Cập nhật danh sách trong modal
+                updateUIForCurrentProject(); // Cập nhật hiển thị thành viên trên UI chính
+            }
+        });
+
+        /**
+         * Hiển thị danh sách thành viên trong modal quản lý thành viên.
+         */
+        function displayMembersInModal() {
+            currentMembersList.innerHTML = ''; // Xóa các thành viên cũ
+            const project = projects[currentProjectId];
+            const currentProjectMembers = (project && project.members) ? project.members : [];
+
+            if (currentProjectMembers.length === 0) {
+                currentMembersList.textContent = 'Chưa có thành viên nào trong dự án này.';
+                return;
+            }
+            currentProjectMembers.forEach(memberId => {
+                const memberItem = document.createElement('div');
+                memberItem.className = 'flex items-center justify-between p-2 bg-white rounded-md shadow-sm mb-2';
+                
+                const memberIdSpan = document.createElement('span');
+                memberIdSpan.className = 'font-mono text-gray-700 break-all';
+                memberIdSpan.textContent = memberId;
+                memberItem.appendChild(memberIdSpan);
+
+                // Luôn cho phép xóa thành viên (trừ chính mình) trong phiên bản local
+                if (memberId !== userId) {
+                    const removeButton = document.createElement('button');
+                    removeButton.textContent = 'Xóa';
+                    removeButton.className = 'ml-4 bg-red-500 text-white text-xs px-3 py-1 rounded hover:bg-red-600 transition';
+                    removeButton.onclick = () => removeProjectMember(currentProjectId, memberId);
+                    memberItem.appendChild(removeButton);
+                } else {
+                    const selfTag = document.createElement('span');
+                    selfTag.textContent = '(Bạn)';
+                    selfTag.className = 'ml-2 text-gray-400 text-xs italic';
+                    memberIdSpan.appendChild(selfTag);
+                }
+                currentMembersList.appendChild(memberItem);
+            });
+        }
+
+        /**
+         * Xóa một thành viên khỏi dự án.
+         * @param {string} projectId - ID của dự án.
+         * @param {string} memberIdToRemove - ID của thành viên cần xóa.
+         */
+        function removeProjectMember(projectId, memberIdToRemove) {
+            if (memberIdToRemove === userId) {
+                showModal("Bạn không thể tự xóa mình khỏi dự án thông qua giao diện này.");
+                return;
+            }
+            if (!projectId) return;
+
+            const project = projects[projectId];
+            if (project && project.members) {
+                project.members = project.members.filter(id => id !== memberIdToRemove);
+                saveProjects();
+                showModal(`Người dùng ${memberIdToRemove} đã bị xóa khỏi dự án.`);
+                displayMembersInModal(); // Cập nhật danh sách trong modal
+                updateUIForCurrentProject(); // Cập nhật hiển thị thành viên trên UI chính
+            }
+        }
+
+        // Thêm listener sự kiện cho việc gửi form thêm tác vụ
+        taskForm.addEventListener('submit', handleAddTask);
+        
+        // Listener cho sự kiện thay đổi lựa chọn dự án
+        projectSelect.addEventListener('change', (e) => {
+            currentProjectId = e.target.value;
+            updateUIForCurrentProject();
+        });
+
+        // Khởi tạo ứng dụng khi script được tải
+        function initializeAppLocal() {
+            displayUserId.textContent = userId.substring(0, 8) + '...'; // Hiển thị ID người dùng cục bộ
+            loadProjects(); // Tải dữ liệu ban đầu
+            updateUIForCurrentProject(); // Cập nhật UI
+            loginScreen.classList.add('hidden'); // Đảm bảo màn hình đăng nhập ẩn
+            mainApp.classList.remove('hidden'); // Đảm bảo ứng dụng chính hiển thị
+        }
+
+        initializeAppLocal();
+
+    </script>
+</body>
+</html>
